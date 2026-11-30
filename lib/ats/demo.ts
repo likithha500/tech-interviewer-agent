@@ -1,14 +1,3 @@
-/**
- * lib/ats/demo.ts
- *
- * Demo ATS Provider:
- * - Provider identifier: "demo"
- * - No external API calls or third-party credentials required.
- * - Stores received candidate reports directly in the `demo_ats_records` Supabase table.
- * - Generates unique demo record IDs.
- * - Prevents duplicate records for the same interview (upserts idempotently).
- * - Records synchronization timestamps and links directly to the Demo ATS admin dashboard.
- */
 
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -35,12 +24,16 @@ export class DemoATSProvider implements ATSProvider {
     };
   }
 
-  async searchCandidates(query: string): Promise<ATSCandidateSearchResult[]> {
+  async searchCandidates(
+    query: string
+  ): Promise<ATSCandidateSearchResult[]> {
     const trimmed = query.trim().toLowerCase();
     const admin = createAdminClient();
 
-    // Query internal candidates to provide a realistic Demo ATS search experience
-    let dbQuery = admin.from("candidates").select("id, name, email, application_id, college").limit(10);
+    let dbQuery = admin
+      .from("candidates")
+      .select("id, name, email, application_id, college")
+      .limit(10);
 
     if (trimmed.includes("@")) {
       dbQuery = dbQuery.ilike("email", `%${trimmed}%`);
@@ -51,6 +44,7 @@ export class DemoATSProvider implements ATSProvider {
     const { data: candidates, error } = await dbQuery;
 
     if (error || !candidates) {
+      console.error("[Demo ATS] Candidate search failed:", error);
       return [];
     }
 
@@ -64,62 +58,157 @@ export class DemoATSProvider implements ATSProvider {
     }));
   }
 
-  async pushScorecard(payload: ATSSyncPayload): Promise<ATSSyncResult> {
-    const admin = createAdminClient();
+  async pushScorecard(
+    payload: ATSSyncPayload
+  ): Promise<ATSSyncResult> {
+    try {
+      const admin = createAdminClient();
 
-    const evaluationFeedback = this.formatFeedbackSummary(payload);
+      console.log("[Demo ATS] Starting scorecard push:", {
+        interviewId: payload.interviewId,
+        candidateId: payload.candidateId,
+      });
 
-    // Upsert into demo_ats_records to guarantee idempotency and avoid duplicates
-    const { data, error } = await admin
-      .from("demo_ats_records")
-      .upsert(
-        {
-          interview_id: payload.interviewId,
-          candidate_id: payload.candidateId,
-          candidate_name: payload.candidateName,
-          candidate_email: payload.candidateEmail || null,
-          overall_score: payload.overallScore,
-          skill_scores: payload.skills,
-          strengths: payload.strengths,
-          weaknesses: payload.weaknesses,
-          ai_recommendation: payload.aiRecommendation,
-          final_human_decision: payload.humanDecision,
-          evaluation_feedback: evaluationFeedback,
-          received_at: new Date().toISOString(),
-        },
-        { onConflict: "interview_id" }
-      )
-      .select("id")
-      .maybeSingle();
+      if (!payload.interviewId || !payload.candidateId) {
+        return {
+          success: false,
+          httpStatus: 400,
+          errorMessage: "Missing interview or candidate ID.",
+        };
+      }
 
-    if (error) {
+      if (
+        payload.overallScore == null ||
+        !Number.isFinite(payload.overallScore)
+      ) {
+        return {
+          success: false,
+          httpStatus: 400,
+          errorMessage: "Invalid overall score.",
+        };
+      }
+
+      if (
+        !["Hire", "Hold", "Reject"].includes(
+          payload.humanDecision
+        )
+      ) {
+        return {
+          success: false,
+          httpStatus: 400,
+          errorMessage: "Final human decision is required.",
+        };
+      }
+
+      const evaluationFeedback =
+        this.formatFeedbackSummary(payload);
+
+      const { data, error } = await admin
+        .from("demo_ats_records")
+        .upsert(
+          {
+            interview_id: payload.interviewId,
+            candidate_id: payload.candidateId,
+            candidate_name: payload.candidateName,
+            candidate_email: payload.candidateEmail || null,
+            overall_score: payload.overallScore,
+            skill_scores: payload.skills,
+            strengths: payload.strengths,
+            weaknesses: payload.weaknesses,
+            ai_recommendation: payload.aiRecommendation,
+            final_human_decision: payload.humanDecision,
+            evaluation_feedback: evaluationFeedback,
+            received_at: new Date().toISOString(),
+          },
+          {
+            onConflict: "interview_id",
+          }
+        )
+        .select("id")
+        .single();
+
+      if (error) {
+        console.error("[Demo ATS] Database upsert failed:", {
+          code: error.code,
+          message: error.message,
+          details: error.details,
+          hint: error.hint,
+        });
+
+        return {
+          success: false,
+          httpStatus: 500,
+          errorMessage:
+            `Demo ATS storage failed: ${error.message}`,
+        };
+      }
+
+      if (data?.id == null) {
+        console.error("[Demo ATS] No record ID returned.");
+
+        return {
+          success: false,
+          httpStatus: 500,
+          errorMessage:
+            "Demo ATS storage returned no record ID.",
+        };
+      }
+
+      const demoRecordId = String(data.id);
+
+      console.log("[Demo ATS] Scorecard saved successfully:", {
+        recordId: demoRecordId,
+        interviewId: payload.interviewId,
+      });
+
+      const externalUrl = this.getRecordUrl(
+        payload.externalCandidateId,
+        payload.externalApplicationId
+      );
+
+      return {
+        success: true,
+        httpStatus: 200,
+        externalRecordReference: `demo_ats_${demoRecordId}`,
+        externalUrl: externalUrl ?? undefined,
+      };
+    } catch (error) {
+      console.error("[Demo ATS] Unexpected error:", error);
+
       return {
         success: false,
         httpStatus: 500,
-        errorMessage: `Demo ATS storage failed: ${error.message}`,
+        errorMessage: "Unexpected Demo ATS synchronization error. Check server logs.",
       };
     }
-
-    const demoRecordId = data?.id ? String(data.id) : `demo_rec_${Date.now()}`;
-    const externalUrl = this.getRecordUrl(payload.externalCandidateId, payload.externalApplicationId);
-
-    return {
-      success: true,
-      httpStatus: 200,
-      externalRecordReference: `demo_ats_${demoRecordId}`,
-      externalUrl: externalUrl ?? undefined,
-    };
   }
 
-  getRecordUrl(externalCandidateId: string, externalApplicationId?: string): string | null {
-    return `/admin/demo-ats`;
+  getRecordUrl(
+    externalCandidateId: string,
+    externalApplicationId?: string
+  ): string | null {
+    return "/admin/demo-ats";
   }
 
-  private formatFeedbackSummary(p: ATSSyncPayload): string {
+  private formatFeedbackSummary(
+    p: ATSSyncPayload
+  ): string {
     const skillList = p.skills
-      .map((s) => `${s.skill}: ${s.score ?? 0}/${s.maxScore ?? 10}${s.feedback ? ` (${s.feedback})` : ""}`)
+      .map(
+        (s) =>
+          `${s.skill}: ${s.score ?? "Not evaluated"}/${s.maxScore ?? "N/A"}${s.feedback ? ` (${s.feedback})` : ""
+          }`
+      )
       .join("; ");
 
-    return `Simulated Demo ATS Scorecard — Overall: ${p.overallScore}%. Skills: [${skillList}]. Strengths: [${p.strengths.join(", ")}]. Areas for Improvement: [${p.weaknesses.join(", ")}].`;
+    return (
+      `Simulated Demo ATS Scorecard — ` +
+      `Overall: ${p.overallScore}%. ` +
+      `Skills: [${skillList}]. ` +
+      `Strengths: [${p.strengths.join(", ")}]. ` +
+      `Areas for Improvement: [${p.weaknesses.join(", ")}]. ` +
+      `AI Recommendation: ${p.aiRecommendation}. ` +
+      `Final Human Decision: ${p.humanDecision}.`
+    );
   }
 }

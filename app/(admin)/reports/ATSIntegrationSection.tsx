@@ -100,12 +100,15 @@ export default function ATSIntegrationSection({
   // In demo mode, mapping can be auto-generated if absent
   const hasMappingOrDemo = Boolean(currentMapping || selectedProvider === "demo");
 
+  const hasFinalHumanDecision = Boolean(
+    humanReviewDecision && ["Hire", "Hold", "Reject"].includes(humanReviewDecision)
+  );
+
   const canSync =
+    currentConfig.configured &&
     interviewStatus === "Completed" &&
     hasEvaluatedReport &&
-    Boolean(
-      humanReviewDecision && ["Hire", "Hold", "Reject"].includes(humanReviewDecision)
-    ) &&
+    hasFinalHumanDecision &&
     hasMappingOrDemo;
 
   // Search handler
@@ -172,37 +175,50 @@ export default function ATSIntegrationSection({
 
   // Push Report handler
   function handlePushReport() {
+    if (!canSync) {
+      setSyncStatusMsg({ type: "error", text: "Complete all synchronization requirements first." });
+      return;
+    }
+
     const providerLabel =
       selectedProvider === "demo"
         ? "Demo ATS (Simulated)"
         : selectedProvider === "greenhouse"
-        ? "Greenhouse Harvest"
-        : "Lever v1";
+          ? "Greenhouse Harvest"
+          : "Lever v1";
 
     const confirmed = window.confirm(
       `Confirm sending finalized interview scorecard to ${providerLabel}?\n\n` +
-        `Candidate: ${candidateName}\n` +
-        `Human Decision: ${humanReviewDecision}\n` +
-        `Target External ID: ${currentMapping?.externalCandidateId || `demo-cand-${candidateId.slice(0, 8)}`}`
+      `Candidate: ${candidateName}\n` +
+      `Human Decision: ${humanReviewDecision}\n` +
+      `Target External ID: ${currentMapping?.externalCandidateId || `demo-cand-${candidateId.slice(0, 8)}`}`
     );
 
     if (!confirmed) return;
 
     setSyncStatusMsg(null);
     startTransition(async () => {
-      const result = await pushReportToATS(interviewId, selectedProvider);
-      if (result.success) {
-        setSyncStatusMsg({
-          type: "success",
-          text: `Report successfully pushed to ${providerLabel}! Reference: ${result.externalRecordReference || "created"}`,
-        });
-      } else {
+      try {
+        const result = await pushReportToATS(interviewId, selectedProvider);
+        if (result.success) {
+          setSyncStatusMsg({
+            type: "success",
+            text: `Report successfully pushed to ${providerLabel}! Reference: ${result.externalRecordReference || "created"}`,
+          });
+        } else {
+          setSyncStatusMsg({
+            type: "error",
+            text: result.errorMessage || "Failed to push scorecard to ATS.",
+          });
+        }
+        router.refresh();
+      } catch (error) {
+        console.error("[ATS] Push failed:", error);
         setSyncStatusMsg({
           type: "error",
-          text: result.errorMessage || "Failed to push scorecard to ATS.",
+          text: "ATS request failed. Check the server terminal and browser console.",
         });
       }
-      router.refresh();
     });
   }
 
@@ -234,11 +250,10 @@ export default function ATSIntegrationSection({
               setHasSearched(false);
               setSyncStatusMsg(null);
             }}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              selectedProvider === "demo"
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${selectedProvider === "demo"
                 ? "bg-white text-indigo-700 shadow-2xs"
                 : "text-slate-500 hover:text-slate-900"
-            }`}
+              }`}
           >
             Demo ATS
           </button>
@@ -250,11 +265,10 @@ export default function ATSIntegrationSection({
               setHasSearched(false);
               setSyncStatusMsg(null);
             }}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              selectedProvider === "greenhouse"
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${selectedProvider === "greenhouse"
                 ? "bg-white text-slate-900 shadow-2xs"
                 : "text-slate-500 hover:text-slate-900"
-            }`}
+              }`}
           >
             Greenhouse
           </button>
@@ -266,11 +280,10 @@ export default function ATSIntegrationSection({
               setHasSearched(false);
               setSyncStatusMsg(null);
             }}
-            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              selectedProvider === "lever"
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${selectedProvider === "lever"
                 ? "bg-white text-slate-900 shadow-2xs"
                 : "text-slate-500 hover:text-slate-900"
-            }`}
+              }`}
           >
             Lever
           </button>
@@ -281,9 +294,8 @@ export default function ATSIntegrationSection({
       <div className="flex items-center justify-between rounded-xl bg-slate-50/70 p-3.5 border border-slate-100 text-xs">
         <div className="flex items-center gap-2">
           <span
-            className={`h-2.5 w-2.5 rounded-full ${
-              currentConfig.configured ? "bg-emerald-500" : "bg-amber-400"
-            }`}
+            className={`h-2.5 w-2.5 rounded-full ${currentConfig.configured ? "bg-emerald-500" : "bg-amber-400"
+              }`}
           />
           <span className="font-bold text-slate-700 capitalize">
             {selectedProvider === "demo" ? "Demo ATS" : selectedProvider} Status:
@@ -292,8 +304,8 @@ export default function ATSIntegrationSection({
             {selectedProvider === "demo"
               ? "Demo Mode — No External ATS Connected"
               : currentConfig.configured
-              ? "Configured & Ready"
-              : currentConfig.message}
+                ? "Configured & Ready"
+                : currentConfig.message}
           </span>
         </div>
 
@@ -311,11 +323,10 @@ export default function ATSIntegrationSection({
       {/* Status Feedback banner */}
       {syncStatusMsg && (
         <div
-          className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-xs font-medium shadow-2xs ${
-            syncStatusMsg.type === "success"
+          className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-xs font-medium shadow-2xs ${syncStatusMsg.type === "success"
               ? "border-emerald-200 bg-emerald-50/90 text-emerald-800"
               : "border-rose-200 bg-rose-50/90 text-rose-800"
-          }`}
+            }`}
         >
           {syncStatusMsg.type === "success" ? (
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
@@ -371,8 +382,8 @@ export default function ATSIntegrationSection({
                 selectedProvider === "demo"
                   ? `/admin/demo-ats`
                   : selectedProvider === "greenhouse"
-                  ? `https://app.greenhouse.io/people/${currentMapping.externalCandidateId}`
-                  : `https://hire.lever.co/candidates/${currentMapping.externalApplicationId || currentMapping.externalCandidateId}`
+                    ? `https://app.greenhouse.io/people/${currentMapping.externalCandidateId}`
+                    : `https://hire.lever.co/candidates/${currentMapping.externalApplicationId || currentMapping.externalCandidateId}`
               }
               target={selectedProvider === "demo" ? "_self" : "_blank"}
               rel="noopener noreferrer"
@@ -574,9 +585,12 @@ export default function ATSIntegrationSection({
             <p className={hasEvaluatedReport ? "text-emerald-700" : "text-amber-700"}>
               • Evaluation report generated: {hasEvaluatedReport ? "Yes" : "No (Run AI Eval first)"}
             </p>
-            <p className={humanReviewDecision ? "text-emerald-700" : "text-amber-700"}>
-              • Final human decision submitted: {humanReviewDecision ? `Yes (${humanReviewDecision})` : "No (Pending human review)"}
+            <p className={hasFinalHumanDecision ? "text-emerald-700" : "text-amber-700"}>
+              • Final human decision submitted: {hasFinalHumanDecision ? `Yes (${humanReviewDecision})` : "No (Pending human review)"}
             </p>
+            {!currentConfig.configured && (
+              <p className="text-amber-700">• Provider configuration: No (Configure credentials first)</p>
+            )}
             {selectedProvider !== "demo" && (
               <p className={currentMapping ? "text-emerald-700" : "text-amber-700"}>
                 • Linked to external {selectedProvider} candidate: {currentMapping ? "Yes" : "No (Link candidate above)"}
@@ -593,11 +607,10 @@ export default function ATSIntegrationSection({
                 Last Sync Attempt ({selectedProvider === "demo" ? "Simulated" : "Live"}):
               </span>
               <span
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold border ${
-                  currentLog.status === "success"
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold border ${currentLog.status === "success"
                     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                     : "bg-rose-50 text-rose-700 border-rose-200"
-                }`}
+                  }`}
               >
                 {currentLog.status === "success" ? (
                   <CheckCircle2 className="h-3 w-3" />

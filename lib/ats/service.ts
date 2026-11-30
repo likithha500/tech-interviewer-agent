@@ -217,11 +217,11 @@ export class ATSService {
     if (repErr || !report) {
       return {
         success: false,
-        errorMessage: "Evaluation report must be generated before pushing to ATS.",
+        errorMessage: repErr ? `Report query failed: ${repErr.message}` : "Evaluation report must be generated before pushing to ATS.",
       };
     }
 
-    if (report.overall_score == null) {
+    if (report.overall_score == null || !Number.isFinite(Number(report.overall_score))) {
       return {
         success: false,
         errorMessage: "Report has no overall score.",
@@ -248,11 +248,17 @@ export class ATSService {
       .eq("provider", providerType)
       .maybeSingle();
 
+    if (mapErr) {
+      console.error("[ATS] Mapping query failed:", mapErr);
+      return { success: false, errorMessage: `Mapping query failed: ${mapErr.message}` };
+    }
+
     // For Demo ATS: if no mapping exists yet, automatically create a standard demo mapping
     if ((!mapping || !mapping.external_candidate_id) && providerType === "demo") {
       const autoDemoCandId = `demo-cand-${candidateRaw.id.slice(0, 8)}`;
       const autoDemoAppId = `demo-app-${candidateRaw.id.slice(0, 8)}`;
-      await this.linkCandidate(candidateRaw.id, "demo", autoDemoCandId, autoDemoAppId);
+      const linked = await this.linkCandidate(candidateRaw.id, "demo", autoDemoCandId, autoDemoAppId);
+      if (!linked.success) return { success: false, errorMessage: linked.error || "Demo mapping failed." };
       mapping = {
         external_candidate_id: autoDemoCandId,
         external_application_id: autoDemoAppId,
@@ -265,10 +271,15 @@ export class ATSService {
     }
 
     // 4. Fetch skill evaluations
-    const { data: evaluations } = await admin
+    const { data: evaluations, error: evalErr } = await admin
       .from("evaluations")
       .select("skill, score, max_score, feedback")
       .eq("interview_id", interviewId);
+
+    if (evalErr) {
+      console.error("[ATS] Evaluation query failed:", evalErr);
+      return { success: false, errorMessage: `Evaluation query failed: ${evalErr.message}` };
+    }
 
     const skills = (evaluations ?? []).map((e) => ({
       skill: e.skill as string,
@@ -295,21 +306,33 @@ export class ATSService {
     };
 
     // 6. Check existing log for attempt counter
-    const { data: existingLog } = await admin
+    const { data: existingLog, error: logReadErr } = await admin
       .from("ats_sync_logs")
       .select("attempt_count, status")
       .eq("interview_id", interviewId)
       .eq("provider", providerType)
       .maybeSingle();
 
+    if (logReadErr) {
+      console.error("[ATS] Sync log query failed:", logReadErr);
+      return { success: false, errorMessage: `Sync log query failed: ${logReadErr.message}` };
+    }
+
     const attemptCount = (existingLog?.attempt_count ?? 0) + 1;
 
     // 7. Dispatch to provider
     const provider = this.getProvider(providerType);
-    const syncResult = await provider.pushScorecard(payload);
+    console.log("[ATS] Dispatching scorecard:", { interviewId, providerType });
+    let syncResult: ATSSyncResult;
+    try {
+      syncResult = await provider.pushScorecard(payload);
+    } catch (error) {
+      console.error("[ATS] Provider exception:", error);
+      syncResult = { success: false, errorMessage: "Provider request failed. Check server logs before retrying." };
+    }
 
     // 8. Log outcome to ats_sync_logs
-    await admin.from("ats_sync_logs").upsert(
+    const { error: logWriteErr } = await admin.from("ats_sync_logs").upsert(
       {
         interview_id: interviewId,
         provider: providerType,
@@ -324,6 +347,11 @@ export class ATSService {
       { onConflict: "interview_id,provider" }
     );
 
+    if (logWriteErr) {
+      console.error("[ATS] Sync log write failed:", logWriteErr);
+      return { ...syncResult, success: false, errorMessage: `${syncResult.success ? "Provider reported success, but audit logging failed. Verify the destination before retrying." : (syncResult.errorMessage || "Provider failed.")} Audit error: ${logWriteErr.message}` };
+    }
+    console.log("[ATS] Sync finished:", { interviewId, providerType, success: syncResult.success });
     return syncResult;
   }
 }

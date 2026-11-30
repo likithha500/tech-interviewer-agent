@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { connection } from "next/server";
@@ -56,7 +57,19 @@ type ReportRow = {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
-export default async function CandidateReportDetailPage({
+export default function CandidateReportDetailPage({
+  params,
+}: {
+  params: Promise<{ interviewId: string }>;
+}) {
+  return (
+    <Suspense fallback={<div className="py-12 text-center text-sm text-slate-500">Loading candidate report...</div>}>
+      <CandidateReportContent params={params} />
+    </Suspense>
+  );
+}
+
+async function CandidateReportContent({
   params,
 }: {
   params: Promise<{ interviewId: string }>;
@@ -172,11 +185,10 @@ export default async function CandidateReportDetailPage({
                   {candidate?.name ?? "Unknown Candidate"}
                 </h1>
                 <span
-                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                    interview.status === "Completed"
+                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${interview.status === "Completed"
                       ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                       : "bg-indigo-50 text-indigo-700 border-indigo-200"
-                  }`}
+                    }`}
                 >
                   {interview.status}
                 </span>
@@ -231,13 +243,12 @@ export default async function CandidateReportDetailPage({
             <div className="mt-1">
               {report?.recommendation ? (
                 <span
-                  className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-bold ${
-                    report.recommendation === "Hire"
+                  className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-bold ${report.recommendation === "Hire"
                       ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                       : report.recommendation === "Hold"
-                      ? "bg-amber-50 text-amber-700 border-amber-200"
-                      : "bg-rose-50 text-rose-700 border-rose-200"
-                  }`}
+                        ? "bg-amber-50 text-amber-700 border-amber-200"
+                        : "bg-rose-50 text-rose-700 border-rose-200"
+                    }`}
                 >
                   {report.recommendation}
                 </span>
@@ -250,15 +261,14 @@ export default async function CandidateReportDetailPage({
             <p className="text-slate-400 font-medium">Human Review</p>
             <div className="mt-1">
               <span
-                className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                  report?.human_review_status === "Hire" ||
-                  report?.human_review_status === "Approved"
+                className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${report?.human_review_status === "Hire" ||
+                    report?.human_review_status === "Approved"
                     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                     : report?.human_review_status === "Reject" ||
                       report?.human_review_status === "Rejected"
-                    ? "bg-rose-50 text-rose-700 border-rose-200"
-                    : "bg-amber-50 text-amber-700 border-amber-200"
-                }`}
+                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                      : "bg-amber-50 text-amber-700 border-amber-200"
+                  }`}
               >
                 {report?.human_review_status || "Pending"}
               </span>
@@ -307,13 +317,12 @@ export default async function CandidateReportDetailPage({
                   AI Recommendation
                 </span>
                 <span
-                  className={`mt-1 inline-flex items-center rounded-md px-3 py-1 text-sm font-extrabold ${
-                    report?.recommendation === "Hire"
+                  className={`mt-1 inline-flex items-center rounded-md px-3 py-1 text-sm font-extrabold ${report?.recommendation === "Hire"
                       ? "text-emerald-700 bg-emerald-50 border border-emerald-200"
                       : report?.recommendation === "Hold"
-                      ? "text-amber-700 bg-amber-50 border border-amber-200"
-                      : "text-rose-700 bg-rose-50 border border-rose-200"
-                  }`}
+                        ? "text-amber-700 bg-amber-50 border border-amber-200"
+                        : "text-rose-700 bg-rose-50 border border-rose-200"
+                    }`}
                 >
                   {report?.recommendation}
                 </span>
@@ -430,13 +439,12 @@ export default async function CandidateReportDetailPage({
                             {s.score ?? "?"} / {s.max_score ?? "?"} pts{" "}
                             {pct != null && (
                               <span
-                                className={`ml-1.5 ${
-                                  pct >= 70
+                                className={`ml-1.5 ${pct >= 70
                                     ? "text-emerald-600"
                                     : pct >= 50
-                                    ? "text-amber-600"
-                                    : "text-rose-600"
-                                }`}
+                                      ? "text-amber-600"
+                                      : "text-rose-600"
+                                  }`}
                               >
                                 ({pct}%)
                               </span>
@@ -448,13 +456,12 @@ export default async function CandidateReportDetailPage({
                         {pct != null && (
                           <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
                             <div
-                              className={`h-full rounded-full transition-all duration-300 ${
-                                pct >= 70
+                              className={`h-full rounded-full transition-all duration-300 ${pct >= 70
                                   ? "bg-emerald-500"
                                   : pct >= 50
-                                  ? "bg-amber-500"
-                                  : "bg-rose-500"
-                              }`}
+                                    ? "bg-amber-500"
+                                    : "bg-rose-500"
+                                }`}
                               style={{ width: `${pct}%` }}
                             />
                           </div>
