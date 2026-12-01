@@ -204,7 +204,7 @@ function runDocker(
     });
 }
 
-export async function executeCode(
+async function executeDockerCode(
     language: CodingLanguage,
     sourceCode: string,
     testCases: TestCase[]
@@ -343,5 +343,88 @@ export async function executeCode(
                 console.error("Temporary directory cleanup failed:", error);
             });
         }
+    }
+}
+
+const JUDGE0_LANGUAGES: Record<CodingLanguage, number> = {
+    python: 100, javascript: 102, cpp: 105, java: 91,
+};
+
+type Judge0Result = {
+    stdout?: string | null;
+    stderr?: string | null;
+    compile_output?: string | null;
+    status?: { id: number; description: string };
+};
+
+export async function executeCode(
+    language: CodingLanguage,
+    sourceCode: string,
+    testCases: TestCase[]
+): Promise<ExecutionResult> {
+    const provider = process.env.CODE_EXECUTION_PROVIDER ?? "docker";
+    if (provider === "docker" && !process.env.VERCEL) {
+        return executeDockerCode(language, sourceCode, testCases);
+    }
+    const failure = (error: string): ExecutionResult => ({
+        success: false, passed: 0,
+        total: Array.isArray(testCases) ? testCases.length : 0,
+        results: [], error,
+    });
+    if (provider !== "judge0") return failure("Execution provider is not configured.");
+    if (!Object.prototype.hasOwnProperty.call(JUDGE0_LANGUAGES, language)) {
+        return failure("Unsupported programming language.");
+    }
+    if (typeof sourceCode !== "string" || !sourceCode.trim() || sourceCode.length > 18000) {
+        return failure("Invalid or oversized source code.");
+    }
+    if (!Array.isArray(testCases) || !testCases.length || testCases.length > MAX_TEST_CASES) {
+        return failure("Invalid test cases.");
+    }
+    const base = (process.env.JUDGE0_API_URL ?? "").replace(/\/+$/, "");
+    if (base !== "https://ce.judge0.com") return failure("Invalid Judge0 configuration.");
+    const results: TestResult[] = [];
+    const deadline = Date.now() + 45000;
+    try {
+        for (const testCase of testCases) {
+            const input = toInputString(testCase.input);
+            const expectedOutput = toExpectedString(testCase.expected_output);
+            if (Buffer.byteLength(input) > MAX_OUTPUT_BYTES || Buffer.byteLength(expectedOutput) > MAX_OUTPUT_BYTES) {
+                return failure("Oversized test case.");
+            }
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) return failure("Execution service deadline exceeded. Retry later.");
+            const response = await fetch(`${base}/submissions?base64_encoded=true&wait=true`, {
+                method: "POST", cache: "no-store", redirect: "error",
+                headers: { "Content-Type": "application/json" },
+                signal: AbortSignal.timeout(Math.min(remaining, 15000)),
+                body: JSON.stringify({
+                    language_id: JUDGE0_LANGUAGES[language],
+                    source_code: Buffer.from(sourceCode).toString("base64"),
+                    stdin: Buffer.from(input).toString("base64"),
+                    enable_network: false,
+                }),
+            });
+            if (!response.ok) return failure(`Execution service unavailable (HTTP ${response.status}). Retry later.`);
+            const data = await response.json() as Judge0Result;
+            const status = data.status?.id;
+            if (typeof status !== "number" || status < 3 || status === 13 || status > 14) {
+                return failure("Execution service did not return a usable result. Retry later.");
+            }
+            const decode = (value?: string | null) => Buffer.from(value ?? "", "base64").toString("utf8");
+            const output = decode(data.stdout);
+            const actualOutput = normalizeOutput(output);
+            const oversized = Buffer.byteLength(output) > MAX_OUTPUT_BYTES;
+            const passed = status === 3 && !oversized && actualOutput === normalizeOutput(expectedOutput);
+            results.push({
+                passed, actualOutput: oversized ? "" : actualOutput, expectedOutput,
+                ...(oversized ? { error: "Output limit exceeded." } : status !== 3 ? {
+                    error: (decode(data.compile_output) || decode(data.stderr) || data.status?.description || "Execution failed.").slice(0, 2000),
+                } : {}),
+            });
+        }
+        return { success: true, passed: results.filter(r => r.passed).length, total: testCases.length, results };
+    } catch {
+        return failure("Remote execution unavailable. Retry later.");
     }
 }
