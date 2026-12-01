@@ -393,4 +393,4 @@ Core assessment, evaluation, reporting, and simulated ATS features have been imp
 
 ## License
 
-No license has been specified. See the repository for any future licensing information.
+This project is licensed under the MIT License. See the LICENSE file for details.
